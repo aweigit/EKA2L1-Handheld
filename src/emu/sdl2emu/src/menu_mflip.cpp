@@ -6,6 +6,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <list>
 
 #include <EGL/egl.h>
 #include <gbm.h>
@@ -13,9 +14,10 @@
 #include <xf86drmMode.h>
 #include <unistd.h>
 #include <fcntl.h>
+
 struct gbm_device *gbm_device;
 struct gbm_surface *gbm_surface;
-int g_device_fd;
+int g_device_fd = -1;
 drmModeConnectorPtr connector = NULL;
 drmModeCrtcPtr crtc = NULL;
 drmModeEncoderPtr encoder = NULL;
@@ -27,8 +29,8 @@ int v3Dev=1;
 std::string v3Dir;
 std::string ngageDir;
 
-#define WINDOW_WIDTH 640
-#define WINDOW_HEIGHT 480
+int WINDOW_WIDTH = 640;
+int WINDOW_HEIGHT = 480;
 #define MENU_ITEMS 4
 #define MENU_ITEM_WIDTH 250
 #define MENU_ITEM_HEIGHT 50
@@ -52,6 +54,7 @@ std::string ngageDir;
 #define M_QUIT1 8
 #define M_QUIT2 9
 
+extern bool readResolutionAdvanced(const std::string& filename, int& width, int& height);
 extern std::vector<std::string> getDeviceFirmwareCodes();
 extern std::vector<std::string> getDevices();
 extern std::vector<std::string> getPackages();
@@ -77,6 +80,66 @@ SDL_Window* window = NULL;
 SDL_Renderer* renderer = NULL;
 TTF_Font* font = NULL;
 int selected=0;
+bool menu_running = true;
+
+namespace {
+    struct cached_text {
+        std::string text;
+        Uint32 color;
+        SDL_Texture *texture;
+        int width;
+        int height;
+    };
+
+    // Bound memory independently of the number of installed games. Keep both
+    // selection colors and recently visible rows to avoid re-uploading on scroll.
+    constexpr std::size_t text_cache_limit = 64;
+    std::list<cached_text> text_cache;
+
+    void clear_text_cache() {
+        for (auto &entry : text_cache)
+            SDL_DestroyTexture(entry.texture);
+        text_cache.clear();
+    }
+
+    void draw_cached_text(const char *text, SDL_Color color, int center_y) {
+        const Uint32 color_key = (Uint32(color.r) << 24) | (Uint32(color.g) << 16)
+            | (Uint32(color.b) << 8) | color.a;
+        auto found = text_cache.begin();
+        for (; found != text_cache.end(); ++found) {
+            if (found->text == text && found->color == color_key)
+                break;
+        }
+        if (found == text_cache.end()) {
+            SDL_Surface *surface = TTF_RenderUTF8_Blended(font, text, color);
+            if (!surface)
+                return;
+            SDL_Texture *texture = SDL_CreateTextureFromSurface(renderer, surface);
+            const int width = surface->w;
+            const int height = surface->h;
+            SDL_FreeSurface(surface);
+            if (!texture)
+                return;
+            text_cache.push_front({text, color_key, texture, width, height});
+            if (text_cache.size() > text_cache_limit) {
+                SDL_DestroyTexture(text_cache.back().texture);
+                text_cache.pop_back();
+            }
+        } else {
+            text_cache.splice(text_cache.begin(), text_cache, found);
+        }
+        const auto &entry = text_cache.front();
+        SDL_Rect dst = {(WINDOW_WIDTH - entry.width) / 2, center_y - entry.height / 2,
+            entry.width, entry.height};
+        SDL_RenderCopy(renderer, entry.texture, nullptr, &dst);
+    }
+
+    void handle_renderer_reset(const SDL_Event &event) {
+        if (event.type == SDL_RENDER_DEVICE_RESET)
+            clear_text_cache();
+    }
+}
+
 
 // 文件列表结构
 typedef struct {
@@ -118,6 +181,14 @@ int getExtIndex(std::vector<std::string>& ps, std::string& uid)
 
 // 初始化 SDL 和 TTF
 bool initialize() {
+    // Parse into temporary values: a failed parse may partially change its outputs.
+    int width = WINDOW_WIDTH;
+    int height = WINDOW_HEIGHT;
+    if (readResolutionAdvanced("size.cfg", width, height)) {
+        WINDOW_WIDTH = width;
+        WINDOW_HEIGHT = height;
+    }
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) < 0) {
         printf("SDL 初始化失败: %s\n", SDL_GetError());
         return false;
@@ -171,6 +242,7 @@ bool initialize() {
 
 // 清理资源
 void cleanup() {
+    clear_text_cache();
     if (font) TTF_CloseFont(font);
     if (renderer) SDL_DestroyRenderer(renderer);
     if (window) SDL_DestroyWindow(window);
@@ -179,14 +251,13 @@ void cleanup() {
 		SDL_JoystickClose(g_joystick);
 	}
 
-    gbm_surface_destroy(gbm_surface);
-	drmModeFreeCrtc(crtc);
-	drmModeFreeEncoder(encoder);
-    drmModeFreeConnector(connector);
-	drmModeFreeResources(res);
-    gbm_device_destroy(gbm_device);
-    close(g_device_fd);
-
+    if (gbm_surface) gbm_surface_destroy(gbm_surface);
+    if (crtc) drmModeFreeCrtc(crtc);
+    if (encoder) drmModeFreeEncoder(encoder);
+    if (connector) drmModeFreeConnector(connector);
+    if (res) drmModeFreeResources(res);
+    if (gbm_device) gbm_device_destroy(gbm_device);
+    if (g_device_fd >= 0) close(g_device_fd);
 
     TTF_Quit();
     SDL_Quit();
@@ -224,22 +295,7 @@ void render_menu(int selected_index) {
                           (SDL_Color){0, 0, 255, 255} :  // 选中项为蓝色
                           (SDL_Color){0, 0, 0, 255};     // 非选中项为黑色
         
-        SDL_Surface* surface = TTF_RenderUTF8_Blended(font, menu_items[i], color);
-        if (surface) {
-            SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
-            if (texture) {
-                int text_width = surface->w;
-                int text_height = surface->h;
-                int x = (WINDOW_WIDTH - text_width) / 2;
-                int y = start_y + i * MENU_ITEM_HEIGHT + (MENU_ITEM_HEIGHT - text_height) / 2;
-                
-                SDL_Rect dst_rect = {x, y, text_width, text_height};
-                SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
-                
-                SDL_DestroyTexture(texture);
-            }
-            SDL_FreeSurface(surface);
-        }
+        draw_cached_text(menu_items[i], color, start_y + i * MENU_ITEM_HEIGHT + MENU_ITEM_HEIGHT / 2);
         
     }
     
@@ -266,29 +322,14 @@ void render_file_list(FileList* fileList) {
                           (SDL_Color){0, 0, 255, 255} :  // 选中项为蓝色
                           (SDL_Color){0, 0, 0, 255};     // 非选中项为黑色
         
-        SDL_Surface* surface = TTF_RenderUTF8_Blended(font, fileList->files[i], color);
-        if (surface) {
-            SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
-            if (texture) {
-                int text_width = surface->w;
-                int text_height = surface->h;
-                int x = (WINDOW_WIDTH - text_width) / 2;
-                int y = start_y + (i - fileList->startIndex) * item_height + (item_height - text_height) / 2;
-                
-                SDL_Rect dst_rect = {x, y, text_width, text_height};
-                SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
-                
-                SDL_DestroyTexture(texture);
-            }
-            SDL_FreeSurface(surface);
-        }
+        draw_cached_text(fileList->files[i], color, start_y + (i - fileList->startIndex) * item_height + item_height / 2);
     }
  
     SDL_RenderPresent(renderer);
 }
 
 // 渲染多行文本
-void render_multiline_text(const std::vector<std::string> lines, int startLine) {
+void render_multiline_text(const std::vector<std::string>& lines, int startLine) {
     SDL_SetRenderDrawColor(renderer, 190, 190, 190, 255);
     SDL_RenderClear(renderer);
  
@@ -309,21 +350,7 @@ void render_multiline_text(const std::vector<std::string> lines, int startLine) 
                           (SDL_Color){0, 0, 255, 255} :  // 选中项为蓝色
                           (SDL_Color){0, 0, 0, 255}; 
 
-        SDL_Surface* surface = TTF_RenderUTF8_Blended(font, lines[i].c_str(), color);
-        if (surface) {
-            SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
-            if (texture) {
-                int text_width = surface->w;
-                int text_height = surface->h;
-                int x = (WINDOW_WIDTH - text_width) / 2;
-                
-                SDL_Rect dst_rect = {x, y, text_width, text_height};
-                SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
-                
-                SDL_DestroyTexture(texture);
-            }
-            SDL_FreeSurface(surface);
-        }
+        draw_cached_text(lines[i].c_str(), color, y + line_height / 2);
         y += line_height;
     }
  
@@ -331,7 +358,7 @@ void render_multiline_text(const std::vector<std::string> lines, int startLine) 
 }
 
 // 渲染单行文本
-void render_multiline_text(const std::string line) {
+void render_multiline_text(const std::string& line) {
     int y = (WINDOW_HEIGHT - (MENU_ITEMS * MENU_ITEM_HEIGHT)) / 2;
 
     SDL_Color color =(SDL_Color){0, 0, 255, 255};
@@ -347,21 +374,7 @@ void render_multiline_text(const std::string line) {
     SDL_RenderFillRect(renderer, &bg_rect);
                         
 
-    SDL_Surface* surface = TTF_RenderUTF8_Blended(font, line.c_str(), color);
-    if (surface) {
-        SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
-        if (texture) {
-            int text_width = surface->w;
-            int text_height = surface->h;
-            int x = (WINDOW_WIDTH - text_width) / 2;
-            
-            SDL_Rect dst_rect = {x, y+(MENU_ITEM_HEIGHT*MENU_ITEMS-text_height)/2, text_width, text_height};
-            SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
-            
-            SDL_DestroyTexture(texture);
-        }
-        SDL_FreeSurface(surface);
-    }
+    draw_cached_text(line.c_str(), color, y + MENU_ITEM_HEIGHT * MENU_ITEMS / 2);
     
  
     SDL_RenderPresent(renderer);
@@ -397,14 +410,18 @@ void free_file_list(FileList* fileList) {
 bool issure(const std::string& line, int uid, int extindex)
 {
     bool running=true;
-    while (running) 
+    bool redraw = true;
+    while (running && menu_running)
     {
         SDL_Event event;
         while (SDL_PollEvent(&event)) 
         {
+            redraw = true;
+            handle_renderer_reset(event);
             switch (event.type)
             {
-                case SDL_QUIT: 
+                case SDL_QUIT:
+                    menu_running = false;
                     running = false;
                     continue;
 
@@ -424,7 +441,10 @@ bool issure(const std::string& line, int uid, int extindex)
                 }
             }
         }
-        render_multiline_text(std::string("卸载:"+get_first_substring_exact(line, "uid:")+"?是(A), 取消(B)"));
+        if (redraw) {
+            render_multiline_text(std::string("卸载:"+get_first_substring_exact(line, "uid:")+"?是(A), 取消(B)"));
+            redraw = false;
+        }
         SDL_Delay(16); // 约60FPS
     }
 
@@ -438,14 +458,18 @@ void execute_selected_item(int selected_index) {
         {
             FileList fileList = get_file_list();
             bool running = true;
-            while (running) 
+            bool redraw = true;
+            while (running && menu_running)
             {
                 SDL_Event event;
                 while (SDL_PollEvent(&event)) 
                 {
+                    redraw = true;
+                    handle_renderer_reset(event);
                     switch (event.type)
 			        {
-                        case SDL_QUIT: 
+                        case SDL_QUIT:
+                            menu_running = false;
                             running = false;
                             continue;
                         case SDL_JOYHATMOTION:
@@ -495,6 +519,7 @@ void execute_selected_item(int selected_index) {
                                     if (fileList.selected > fileList.startIndex) {
                                         fileList.selected--;
                                     } else if (fileList.startIndex > 0) {
+                                        fileList.selected--;
                                         fileList.startIndex--;
                                     }
                                     break;
@@ -508,6 +533,8 @@ void execute_selected_item(int selected_index) {
                                     break;
                                 case M_A:
                                 {
+                                    if (fileList.count == 0)
+                                        break;
                                     printf("选中文件: %s\n", fileList.files[fileList.selected]);
                                     render_multiline_text(std::string("正在安装:")+fileList.files[fileList.selected]+"...");
                                     installApp(std::string("./app/")+fileList.files[fileList.selected]);
@@ -537,7 +564,10 @@ void execute_selected_item(int selected_index) {
                         }
                     }
                 }
-                render_file_list(&fileList);
+                if (redraw) {
+                    render_file_list(&fileList);
+                    redraw = false;
+                }
                 SDL_Delay(16); // 约60FPS
             }
             free_file_list(&fileList);
@@ -568,14 +598,18 @@ void execute_selected_item(int selected_index) {
             int lineCount=dev_phone.size();
             bool running = true;
             int startLine = 0;
-            while (running)
+            bool redraw = true;
+            while (running && menu_running)
             {
                 SDL_Event event;
                 while (SDL_PollEvent(&event)) 
                 {
+                    redraw = true;
+                    handle_renderer_reset(event);
                     switch (event.type)
                     {
-                        case SDL_QUIT: 
+                        case SDL_QUIT:
+                            menu_running = false;
                             running = false;
                             continue;
                         case SDL_JOYHATMOTION:
@@ -635,6 +669,7 @@ void execute_selected_item(int selected_index) {
                                 if (selected > startLine) {
                                     selected--;
                                 }else if (startLine > 0) {
+                                    selected--;
                                     startLine--;
                                 }
                             } else if (key == M_DOWN) {
@@ -648,7 +683,10 @@ void execute_selected_item(int selected_index) {
                         }
                     }
                 }
-                render_multiline_text(dev_phone, startLine);
+                if (redraw) {
+                    render_multiline_text(dev_phone, startLine);
+                    redraw = false;
+                }
                 SDL_Delay(16); // 约60FPS
             }
             break;
@@ -689,22 +727,21 @@ void execute_selected_item(int selected_index) {
 
 }
 
-void init_gbm()
+bool init_gbm()
 {
 	gbm_surface=NULL;
 	gbm_device=NULL;
-	g_device_fd=0;
+	g_device_fd=-1;
 
 	g_device_fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
 	std::cout << "g_device_fd:"<<g_device_fd<<std::endl;
+	if (g_device_fd < 0) return false;
 	res = drmModeGetResources(g_device_fd);
-
-    // connector = drmModeGetConnector(g_device_fd, res->connectors[1]);
-    // encoder = drmModeGetEncoder(g_device_fd, res->encoders[2]);
-    // crtc = drmModeGetCrtc(g_device_fd, res->crtcs[1]);
+	if (!res) return false;
 
 	for (int i = 0; i < res->count_connectors; i++) {
 		connector = drmModeGetConnector(g_device_fd, res->connectors[i]);
+		if (!connector) continue;
 		
 		if (connector->connection == DRM_MODE_CONNECTED) {  
             printf("Connector %d (type %d, status %d) supports:\n",  
@@ -720,15 +757,19 @@ void init_gbm()
 		if (connector->connection == DRM_MODE_CONNECTED)
 			break;
 
-		drmFree(connector);
+		drmModeFreeConnector(connector);
 		connector = NULL;
 	}
 
+	if (!connector) return false;
 	encoder = drmModeGetEncoder(g_device_fd, connector->encoder_id);
+	if (!encoder) return false;
 	crtc = drmModeGetCrtc(g_device_fd, encoder->crtc_id);
 
+	if (!crtc) return false;
 	//drmSetMaster(g_device_fd);
 	gbm_device = gbm_create_device(g_device_fd);
+	if (!gbm_device) return false;
 	uint32_t surface_fmt = GBM_FORMAT_ARGB8888;//flip
 	if (!gbm_device_is_format_supported(gbm_device, surface_fmt, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING)) {
         std::cout<<"GBM surface format not supported. Trying anyway."<<std::endl;
@@ -737,6 +778,7 @@ void init_gbm()
 	gbm_surface=gbm_surface_create(gbm_device, crtc->mode.hdisplay, crtc->mode.vdisplay, surface_fmt, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
 		
 	std::cout<<"gbm_surface: "<<gbm_surface<<std::endl;
+    return gbm_surface != nullptr;
 }
 
 int main(int argc, char* argv[]) {
@@ -758,18 +800,26 @@ int main(int argc, char* argv[]) {
     SDL_Event event;
 
     emu_Emulator_setDirectory(".");
-    init_gbm();
+    if (!init_gbm()) {
+        std::cerr << "GBM 初始化失败" << std::endl;
+        cleanup();
+        return 1;
+    }
     emu_Emulator_startNative();//此时初始化模拟器时，需要有正常的devices.yml，不然安装游戏，扫描游戏，卸载游戏会失败
 
-    while (running) 
+    bool redraw = true;
+    while (running && menu_running)
     {
         // 处理事件
         while (SDL_PollEvent(&event)) 
         {
+            redraw = true;
+            handle_renderer_reset(event);
 
             switch (event.type)
 			{
-                case SDL_QUIT: 
+                case SDL_QUIT:
+                    menu_running = false;
                     running = false;
                     continue;
                 case SDL_JOYHATMOTION:
@@ -834,7 +884,10 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        render_menu(selected_index);
+        if (redraw) {
+            render_menu(selected_index);
+            redraw = false;
+        }
         SDL_Delay(16); // 约60FPS
     }
 

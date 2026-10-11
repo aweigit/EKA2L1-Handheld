@@ -19,8 +19,8 @@ int v3Dev=1;
 std::string v3Dir;
 std::string ngageDir;
 
-#define WINDOW_WIDTH 1024
-#define WINDOW_HEIGHT 768
+int WINDOW_WIDTH = 1024;
+int WINDOW_HEIGHT = 768;
 #define MENU_ITEMS 4
 #define MENU_ITEM_WIDTH 250
 #define MENU_ITEM_HEIGHT 50
@@ -44,6 +44,7 @@ std::string ngageDir;
 #define M_QUIT1 8
 #define M_QUIT2 9
 
+extern bool readResolutionAdvanced(const std::string& filename, int& width, int& height);
 extern std::vector<std::string> getDeviceFirmwareCodes();
 extern std::vector<std::string> getDevices();
 extern std::vector<std::string> getPackages();
@@ -69,6 +70,7 @@ SDL_Window* window = NULL;
 SDL_Renderer* renderer = NULL;
 TTF_Font* font = NULL;
 int selected=0;
+bool menu_running = true;
 
 namespace {
     struct cached_text {
@@ -169,6 +171,14 @@ int getExtIndex(std::vector<std::string>& ps, std::string& uid)
 
 // 初始化 SDL 和 TTF
 bool initialize() {
+    // Parse into temporary values: a failed parse may partially change its outputs.
+    int width = WINDOW_WIDTH;
+    int height = WINDOW_HEIGHT;
+    if (readResolutionAdvanced("size.cfg", width, height)) {
+        WINDOW_WIDTH = width;
+        WINDOW_HEIGHT = height;
+    }
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) < 0) {
         printf("SDL 初始化失败: %s\n", SDL_GetError());
         return false;
@@ -383,7 +393,7 @@ bool issure(const std::string& line, int uid, int extindex)
 {
     bool running=true;
     bool redraw = true;
-    while (running) 
+    while (running && menu_running)
     {
         SDL_Event event;
         while (SDL_PollEvent(&event)) 
@@ -392,7 +402,8 @@ bool issure(const std::string& line, int uid, int extindex)
             handle_renderer_reset(event);
             switch (event.type)
             {
-                case SDL_QUIT: 
+                case SDL_QUIT:
+                    menu_running = false;
                     running = false;
                     continue;
 
@@ -430,7 +441,7 @@ void execute_selected_item(int selected_index) {
             FileList fileList = get_file_list();
             bool running = true;
             bool redraw = true;
-            while (running) 
+            while (running && menu_running)
             {
                 SDL_Event event;
                 while (SDL_PollEvent(&event)) 
@@ -439,7 +450,8 @@ void execute_selected_item(int selected_index) {
                     handle_renderer_reset(event);
                     switch (event.type)
 			        {
-                        case SDL_QUIT: 
+                        case SDL_QUIT:
+                            menu_running = false;
                             running = false;
                             continue;
                         case SDL_JOYHATMOTION:
@@ -489,6 +501,7 @@ void execute_selected_item(int selected_index) {
                                     if (fileList.selected > fileList.startIndex) {
                                         fileList.selected--;
                                     } else if (fileList.startIndex > 0) {
+                                        fileList.selected--;
                                         fileList.startIndex--;
                                     }
                                     break;
@@ -502,6 +515,8 @@ void execute_selected_item(int selected_index) {
                                     break;
                                 case M_A:
                                 {
+                                    if (fileList.count == 0)
+                                        break;
                                     printf("选中文件: %s\n", fileList.files[fileList.selected]);
                                     render_multiline_text(std::string("正在安装:")+fileList.files[fileList.selected]+"...");
                                     installApp(std::string("./app/")+fileList.files[fileList.selected]);
@@ -566,7 +581,7 @@ void execute_selected_item(int selected_index) {
             bool running = true;
             int startLine = 0;
             bool redraw = true;
-            while (running)
+            while (running && menu_running)
             {
                 SDL_Event event;
                 while (SDL_PollEvent(&event)) 
@@ -575,7 +590,8 @@ void execute_selected_item(int selected_index) {
                     handle_renderer_reset(event);
                     switch (event.type)
                     {
-                        case SDL_QUIT: 
+                        case SDL_QUIT:
+                            menu_running = false;
                             running = false;
                             continue;
                         case SDL_JOYHATMOTION:
@@ -635,6 +651,7 @@ void execute_selected_item(int selected_index) {
                                 if (selected > startLine) {
                                     selected--;
                                 }else if (startLine > 0) {
+                                    selected--;
                                     startLine--;
                                 }
                             } else if (key == M_DOWN) {
@@ -714,7 +731,7 @@ int main(int argc, char* argv[]) {
     emu_Emulator_startNative();//此时初始化模拟器时，需要有正常的devices.yml，不然安装游戏，扫描游戏，卸载游戏会失败
 
     bool redraw = true;
-    while (running) 
+    while (running && menu_running)
     {
         // 处理事件
         while (SDL_PollEvent(&event)) 
@@ -724,7 +741,8 @@ int main(int argc, char* argv[]) {
 
             switch (event.type)
 			{
-                case SDL_QUIT: 
+                case SDL_QUIT:
+                    menu_running = false;
                     running = false;
                     continue;
                 case SDL_JOYHATMOTION:

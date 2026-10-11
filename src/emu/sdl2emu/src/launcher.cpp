@@ -23,6 +23,7 @@
 #include <package/manager.h>
 #include <system/devices.h>
 
+#include <common/crypt.h>
 #include <common/fileutils.h>
 #include <common/language.h>
 #include <common/path.h>
@@ -45,6 +46,11 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb/stb_image_write.h>
 #include <filesystem>
+#include <pugixml/src/pugixml.hpp>
+#include <lunasvg/3rdparty/plutovg/plutovg.h>
+#include <cctype>
+#include <limits>
+#include <sstream>
 
 #include<iostream>
 #include<unistd.h>
@@ -173,7 +179,7 @@ namespace eka2l1::sdl2 {
 
     //                         if (header.type == eka2l1::loader::mif_icon_type_svg) {
     //                             if (!eka2l1::loader::convert_svgb_to_svg(inside_stream, *outfile_stream, errors)) {
-    //                                 if (errors[0].reason_ == eka2l1::loader::svgb_convert_error_invalid_file) {
+    //                                 if (!errors.empty() && errors[0].reason_ == eka2l1::loader::svgb_convert_error_invalid_file) {
     //                                     outfile_stream->write(reinterpret_cast<const char *>(data.data()) + sizeof(eka2l1::loader::mif_icon_header), data.size() - sizeof(eka2l1::loader::mif_icon_header));
     //                                 }
     //                             }
@@ -338,6 +344,141 @@ namespace eka2l1::sdl2 {
         return result;
     }
 
+    namespace {
+        // This lunasvg version ignores SVG <image> elements. Some Symbian icons,
+        // including 7Days, are just an SVG wrapper around a full-size PNG.
+        bool write_svg_icon_png(const std::string &svg_path, const std::string &png_path,
+            const lunasvg::Document &document) {
+            pugi::xml_document xml;
+            if (!xml.load_file(svg_path.c_str()))
+                return false;
+
+            auto images = xml.select_nodes("//image");
+            if (!images.empty()) {
+                const auto root = xml.child("svg");
+                const auto image = images[0].node();
+                bool simple_wrapper = images.size() == 1;
+                plutovg_matrix_t image_matrix;
+                plutovg_matrix_init_identity(&image_matrix);
+                const bool transformed = image.attribute("transform");
+                if (transformed) {
+                    std::string transform = image.attribute("transform").value();
+                    std::replace(transform.begin(), transform.end(), ',', ' ');
+                    const auto begin = transform.find('('), end = transform.rfind(')');
+                    if (transform.substr(0, begin) != "matrix" || begin == std::string::npos
+                        || end == std::string::npos || end <= begin) {
+                        simple_wrapper = false;
+                    } else {
+                        std::istringstream values(transform.substr(begin + 1, end - begin - 1));
+                        if (!(values >> image_matrix.m00 >> image_matrix.m10 >> image_matrix.m01
+                            >> image_matrix.m11 >> image_matrix.m02 >> image_matrix.m12))
+                            simple_wrapper = false;
+                    }
+                }
+                // Do not silently discard vector layers, transforms or clipping.
+                for (const auto &entry : xml.select_nodes("//*")) {
+                    const auto node = entry.node();
+                    const std::string name = node.name();
+                    if (name != "svg" && name != "g" && name != "switch" && name != "image"
+                        && name != "foreignObject" && name != "title" && name != "desc"
+                        && name != "metadata")
+                        simple_wrapper = false;
+                    if (node != image && node.attribute("transform"))
+                        simple_wrapper = false;
+                    for (const auto *attribute : {"opacity", "style", "clip-path", "mask"}) {
+                        if (node.attribute(attribute))
+                            simple_wrapper = false;
+                    }
+                }
+                const double width = document.width(), height = document.height();
+                if (root.attribute("viewBox")) {
+                    std::string viewbox = root.attribute("viewBox").value();
+                    std::replace(viewbox.begin(), viewbox.end(), ',', ' ');
+                    std::istringstream values(viewbox);
+                    double x, y, w, h;
+                    if (!(values >> x >> y >> w >> h) || x != 0 || y != 0 || w != width || h != height)
+                        simple_wrapper = false;
+                }
+                if (image.attribute("x").as_double() != 0 || image.attribute("y").as_double() != 0
+                    || image.attribute("width").as_double() != width
+                    || image.attribute("height").as_double() != height)
+                    simple_wrapper = false;
+
+                std::string href = image.attribute("xlink:href").value();
+                if (href.empty())
+                    href = image.attribute("href").value();
+                const auto separator = href.find(',');
+                if (!simple_wrapper || href.rfind("data:", 0) != 0 || separator == std::string::npos
+                    || href.substr(0, separator).find(";base64") == std::string::npos) {
+                    LOG_ERROR(FRONTEND_UI, "Unsupported embedded SVG image in {}", svg_path);
+                    return false;
+                }
+                std::string encoded = href.substr(separator + 1);
+                encoded.erase(std::remove_if(encoded.begin(), encoded.end(), [](unsigned char c) {
+                    return std::isspace(c) != 0;
+                }), encoded.end());
+                if (encoded.empty() || encoded.size() % 4 != 0
+                    || encoded.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+                    return false;
+                std::vector<std::uint8_t> decoded(encoded.size() / 4 * 3);
+                const auto decoded_size = crypt::base64_decode(
+                    reinterpret_cast<const std::uint8_t *>(encoded.data()), encoded.size(),
+                    reinterpret_cast<char *>(decoded.data()), decoded.size());
+                if (!decoded_size)
+                    return false;
+                int image_width = 0, image_height = 0, channels = 0;
+                std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+                    stbi_load_from_memory(decoded.data(), static_cast<int>(decoded_size),
+                        &image_width, &image_height, &channels, 4), stbi_image_free);
+                if (!pixels || image_width != width || image_height != height)
+                    return false;
+                if (transformed) {
+                    // PlutoVG consumes premultiplied native ARGB, not stb's straight RGBA.
+                    std::vector<std::uint32_t> argb(static_cast<std::size_t>(image_width) * image_height);
+                    for (std::size_t i = 0; i < argb.size(); ++i) {
+                        const auto *pixel = pixels.get() + i * 4;
+                        const std::uint32_t alpha = pixel[3];
+                        argb[i] = (alpha << 24) | (((pixel[0] * alpha + 127) / 255) << 16)
+                            | (((pixel[1] * alpha + 127) / 255) << 8) | ((pixel[2] * alpha + 127) / 255);
+                    }
+                    auto bitmap = lunasvg::Bitmap(image_width, image_height);
+                    if (!bitmap.valid())
+                        return false;
+                    bitmap.clear(0);
+                    std::unique_ptr<plutovg_surface_t, decltype(&plutovg_surface_destroy)> source(
+                        plutovg_surface_create_for_data(reinterpret_cast<unsigned char *>(argb.data()),
+                            image_width, image_height, image_width * 4), plutovg_surface_destroy);
+                    std::unique_ptr<plutovg_surface_t, decltype(&plutovg_surface_destroy)> target(
+                        plutovg_surface_create_for_data(bitmap.data(), bitmap.width(), bitmap.height(),
+                            bitmap.stride()), plutovg_surface_destroy);
+                    if (!source || !target)
+                        return false;
+                    std::unique_ptr<plutovg_t, decltype(&plutovg_destroy)> canvas(
+                        plutovg_create(target.get()), plutovg_destroy);
+                    if (!canvas)
+                        return false;
+                    plutovg_set_matrix(canvas.get(), &image_matrix);
+                    plutovg_set_texture_surface(canvas.get(), source.get(), 0, 0);
+                    plutovg_rect(canvas.get(), 0, 0, image_width, image_height);
+                    plutovg_fill(canvas.get());
+                    bitmap.convertToRGBA();
+                    return stbi_write_png(png_path.c_str(), bitmap.width(), bitmap.height(),
+                        4, bitmap.data(), bitmap.stride()) != 0;
+                }
+                // stb returns straight RGBA, including the original PNG's alpha.
+                return stbi_write_png(png_path.c_str(), image_width, image_height, 4, pixels.get(), 0) != 0;
+            }
+
+            // renderToBitmap clears its owned canvas before compositing SVG shapes.
+            auto bitmap = document.renderToBitmap();
+            if (!bitmap.valid())
+                return false;
+            bitmap.convertToRGBA();
+            return stbi_write_png(png_path.c_str(), bitmap.width(), bitmap.height(),
+                4, bitmap.data(), bitmap.stride()) != 0;
+        }
+    }
+
     namespace fs = std::filesystem; // 简化命名空间
     std::string launcher::get_app_icon_path(std::uint32_t uid, std::string p) {
         apa_app_registry *reg = alserv->get_registration(uid);
@@ -405,7 +546,7 @@ namespace eka2l1::sdl2 {
 
                             if (header.type == eka2l1::loader::mif_icon_type_svg) {
                                 if (!eka2l1::loader::convert_svgb_to_svg(inside_stream, *outfile_stream, errors)) {
-                                    if (errors[0].reason_ == eka2l1::loader::svgb_convert_error_invalid_file) {
+                                    if (!errors.empty() && errors[0].reason_ == eka2l1::loader::svgb_convert_error_invalid_file) {
                                         outfile_stream->write(reinterpret_cast<const char *>(data.data()) + sizeof(eka2l1::loader::mif_icon_header), data.size() - sizeof(eka2l1::loader::mif_icon_header));
                                     }
                                 }
@@ -431,64 +572,9 @@ namespace eka2l1::sdl2 {
                     }
                 }
 
-                // if(document)
-                // {
-                //     std::cout<<"保存app图标:"<<app_name<<std::endl;
-                //     auto bitmap = document->renderToBitmap(document->width(),document->height(),0x00000000);
-    
-                //     if(bitmap.valid())
-                //     {
-                //         bitmap.convertToRGBA();
-
-                //         auto pngname = fmt::format("sis/{}.png",
-                //             common::pystr(app_name).strip_reserverd().strip().std_str());
-                //         std::replace(pngname.begin(), pngname.end(), ' ', '-');
-
-                //         fs::path file_path(pngname);
-                //         fs::path dir = file_path.parent_path();
-                //         //如果目录不存在，递归创建所有父目录
-                //         if (!fs::exists(dir)) {
-                //             fs::create_directories(dir);
-                //             std::cout << "Created directories: " << dir << std::endl;
-                //         }
-
-                //         stbi_write_png(pngname.c_str(), bitmap.width(), bitmap.height(), 4, bitmap.data(), 0);
-                //     }
-
-                // }
-
-                if (document) {
-                    std::uint32_t width = document->width();
-                    std::uint32_t height = document->height();
-                    //jobject source_bitmap = make_new_bitmap(env, width, height);
-                    void *data_to_write = malloc(width*height*4);
-                    //int result = 0;//AndroidBitmap_lockPixels(env, source_bitmap, &data_to_write);获取source_bitmap原始图像指针
-                    //if (result < 0) {
-                        //env->DeleteLocalRef(source_bitmap);
-                        //env->DeleteLocalRef(jicons);
-                        //return nullptr;
-                    //}
-
-                    auto bitmap = lunasvg::Bitmap(reinterpret_cast<std::uint8_t *>(data_to_write),
-                                                  width, height, width * 4);
-                    lunasvg::Matrix matrix{ 1, 0, 0, 1, 0, 0 };
-                    document->render(bitmap, matrix);
-                    bitmap.convertToRGBA();
-
-                    stbi_write_png(pngname.c_str(), width, height, 4, data_to_write, 0);
-                    free(data_to_write);
-
-
-                    //printf("icon width:%d height:%d \n",width, height);
-
-                    //save_rgba_to_png((const unsigned char* )data_to_write, width, height, path);
-
-                    //AndroidBitmap_unlockPixels(env, source_bitmap);
-
-                    //env->SetObjectArrayElement(jicons, 0, source_bitmap);
-                }
-
-                return cached_path;
+                if (document && write_svg_icon_png(cached_path, pngname, *document))
+                    return pngname;
+                LOG_ERROR(FRONTEND_UI, "Unable to export icon of app {} to {}", app_name, pngname);
             }
         } else if (path_ext == u".mbm") {
             eka2l1::symfile file_route = io->open_file(reg->icon_file_path, READ_MODE | BIN_MODE);
