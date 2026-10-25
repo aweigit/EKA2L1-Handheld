@@ -2,6 +2,7 @@
 #include <SDL2/SDL_ttf.h>
 #include <yaml-cpp/yaml.h>
 #include "game_launcher_firmware.h"
+#include "game_launcher_render_scale.h"
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
 #include <algorithm>
@@ -20,6 +21,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+extern char **environ;
 namespace fs = std::filesystem;
 struct Device { int id; std::string name, code, legacy_name; };
 struct Game { std::string uid, name, icon, launch; bool removable; };
@@ -34,7 +36,7 @@ class Launcher {
     std::map<std::string, SDL_Texture *> icons;
     int width = 1024, height = 768, selection = 0, first = 0, device = 0, chosen_game = -1;
     static constexpr int logical_width = 640, logical_height = 480, logical_font_pixels = 20;
-    int saved_selection = 3, logical_font_height = 24;
+    int saved_selection = 3, logical_font_height = 24, render_scale_index = 0;
     float output_scale = 1.0f;
     std::vector<Device> devices;
     std::vector<Game> games;
@@ -116,16 +118,29 @@ class Launcher {
         window = nullptr;
         TTF_Quit(); SDL_Quit(); held = Key::None;
     }
-    pid_t spawn(const std::vector<std::string> &args, const char *log) {
+    pid_t spawn(const std::vector<std::string> &args, const char *log, const char *render_scale = nullptr) {
         // Build argv before fork: the parent may have SDL driver threads.
         std::vector<char *> argv;
         for (const auto &arg : args) argv.push_back(const_cast<char *>(arg.c_str()));
         argv.push_back(nullptr);
+        // Assemble a child-only environment before fork; never mutate the UI's
+        // environment or the shared config.yml to pass a per-launch setting.
+        std::vector<std::string> environment;
+        std::vector<char *> envp;
+        if (render_scale) {
+            const std::string prefix = std::string(game_launcher::render_scale_environment) + "=";
+            for (char **entry = environ; *entry; ++entry)
+                if (std::string(*entry).rfind(prefix, 0) != 0) environment.emplace_back(*entry);
+            environment.push_back(prefix + render_scale);
+            for (auto &entry : environment) envp.push_back(entry.data());
+            envp.push_back(nullptr);
+        }
         const pid_t pid = fork();
         if (pid == 0) {
             const int fd = open(log, O_WRONLY | O_CREAT | O_APPEND, 0644);
             if (fd >= 0) { dup2(fd, STDOUT_FILENO); dup2(fd, STDERR_FILENO); close(fd); }
-            execv(argv[0], argv.data());
+            if (render_scale) execve(argv[0], argv.data(), envp.data());
+            else execv(argv[0], argv.data());
             _exit(127);
         }
         return pid;
@@ -215,7 +230,8 @@ class Launcher {
         const auto game = games.at(chosen_game);
         saved_selection = chosen_game + 3;
         std::cerr << "[launcher] Launch uid=" << game.uid << " action=" << selection
-            << " firmware=" << devices[device].id << '\n';
+            << " firmware=" << devices[device].id << " render-scale="
+            << game_launcher::render_scale_labels[render_scale_index] << '\n';
         held = Key::None;
         // SDL teardown can expose an older swapchain image on the handheld.
         // Paint every buffer black before releasing the window to native's EGL surface.
@@ -227,7 +243,7 @@ class Launcher {
         // Fully release display ownership and input handles before EGL creates its surface.
         close_ui();
         child = spawn({(root / "native").string(), "4", game.launch, "0", std::to_string(devices[device].id)},
-            "cache/launcher/game.log");
+            "cache/launcher/game.log", game_launcher::render_scale_labels[render_scale_index]);
         game_child = child > 0;
         if (!game_child) {
             if (!open_ui()) { running = false; return; }
@@ -252,7 +268,7 @@ class Launcher {
         case Page::Games: return 3 + games.size();
         case Page::Devices: return devices.size() + 1;
         case Page::Files: return files.size();
-        case Page::Actions: return 3;
+        case Page::Actions: return 4;
         case Page::Confirm: return 2;
         }
         return 0;
@@ -283,6 +299,10 @@ class Launcher {
             if (n > 0) selection = (selection + (key == Key::Up ? n - 1 : 1)) % n;
             return;
         }
+        if (page == Page::Actions && selection == 1 && (key == Key::A || key == Key::Left || key == Key::Right)) {
+            render_scale_index = (render_scale_index + (key == Key::Left ? 2 : 1)) % 3;
+            return;
+        }
         if (page == Page::Games && !devices.empty()) {
             if (key == Key::Left || key == Key::Right) { change_device(device + (key == Key::Left ? -1 : 1)); return; }
             if (key == Key::Install) { scan_files(); return; }
@@ -305,7 +325,7 @@ class Launcher {
             selected_file = files[selection].string(); selection = 1; first = 0;
         } else if (page == Page::Actions) {
             if (selection == 0) launch_game();
-            else if (selection == 1) {
+            else if (selection == 2) {
                 if (!games[chosen_game].removable) { message = "此游戏没有唯一可卸载安装包（可能为固件自带或手动复制）"; return; }
                 install_confirm = false; page = Page::Confirm; selection = 1; first = 0;
             } else { page = Page::Games; selection = saved_selection; first = 0; }
@@ -392,13 +412,20 @@ class Launcher {
                 }
             } else if (page == Page::Devices) label = i == static_cast<int>(devices.size()) ? "刷新固件列表" : devices[i].name;
             else if (page == Page::Files) label = files[i].filename().string();
-            else if (page == Page::Actions) label = i == 0 ? "启动游戏" : i == 1
-                ? (games[chosen_game].removable ? "卸载游戏" : "卸载游戏（无可移除安装包）") : "返回游戏库";
+            else if (page == Page::Actions) {
+                if (i == 0) label = "启动游戏";
+                else if (i == 1) label = "渲染比例: " + std::string(game_launcher::render_scale_labels[render_scale_index]) + "  (A / ←→ 切换)";
+                else if (i == 2) label = games[chosen_game].removable ? "卸载游戏" : "卸载游戏（无可移除安装包）";
+                else label = "返回游戏库";
+            }
             else label = i == 0 ? (install_confirm ? "确认安装" : "确认卸载") : "取消";
             text(label, x, y + (row_height - logical_font_height) / 2, logical_width - x - margin, white);
         }
         if (!message.empty()) text(message, margin, status_y, logical_width - margin * 2, blue);
-        text("↑↓选择  A确认  B返回  ←→固件  X安装  Y刷新", margin, footer_y, logical_width - margin * 2, gray);
+        const char *hint = page == Page::Actions ? (selection == 1
+            ? "↑↓选择  A/←→调整渲染比例  B返回" : "↑↓选择  A确认  B返回")
+            : "↑↓选择  A确认  B返回  ←→固件  X安装  Y刷新";
+        text(hint, margin, footer_y, logical_width - margin * 2, gray);
         SDL_RenderPresent(renderer); dirty = false;
     }
     Key translate(const SDL_Event &e) {
@@ -426,6 +453,11 @@ public:
     ~Launcher() { close_ui(); }
     int run() {
         fs::create_directories("cache/launcher");
+        try {
+            const float configured = YAML::LoadFile("config.yml")["render-scale"].as<float>(1.0f);
+            for (std::size_t i = 0; i < game_launcher::render_scale_values.size(); ++i)
+                if (std::fabs(configured - game_launcher::render_scale_values[i]) < 0.0001f) render_scale_index = i;
+        } catch (...) {}
         if (!open_ui()) { std::cerr << "SDL 初始化失败: " << SDL_GetError() << " / " << TTF_GetError() << '\n'; return 1; }
         request("devices");
         while (running) {

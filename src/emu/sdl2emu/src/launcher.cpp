@@ -18,6 +18,8 @@
  */
 
 #include <launcher.h>
+#include "game_launcher_render_scale.h"
+#include <cstdlib>
 #include <state.h>
 
 #include <package/manager.h>
@@ -70,6 +72,13 @@ namespace eka2l1::sdl2 {
         , background_img_(0)
         , background_img_opacity_(0.0f)
         , keep_bg_aspect_(true) {
+        if (const char *value = std::getenv(game_launcher::render_scale_environment)) {
+            render_scale_override_ = game_launcher::parse_render_scale(value);
+            if (render_scale_override_)
+                LOG_INFO(FRONTEND_UI, "Game render-scale override: {}", *render_scale_override_);
+            else
+                LOG_WARN(FRONTEND_UI, "Ignoring invalid game render-scale override: {}", value);
+        }
         retrieve_servers();
     }
 
@@ -1039,8 +1048,9 @@ namespace eka2l1::sdl2 {
             const float scale_x = width / static_cast<float>(size.x);
             const float scale_y = height / static_cast<float>(size.y);
 
-            const float effective_scale_x = scale_x * conf->render_scale;
-            const float effective_scale_y = scale_y * conf->render_scale;
+            const float render_scale = render_scale_override_.value_or(conf->render_scale);
+            const float effective_scale_x = scale_x * render_scale;
+            const float effective_scale_y = scale_y * render_scale;
 
             scr->set_native_scale_factor(sys->get_graphics_driver(), effective_scale_x, effective_scale_y);
 

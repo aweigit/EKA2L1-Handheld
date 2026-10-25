@@ -33,6 +33,7 @@
 #include <utils/apacmd.h>
 
 #include <string>
+#include <optional>
 
 namespace eka2l1 {
     class fbs_server;
@@ -70,6 +71,7 @@ namespace eka2l1::sdl2 {
         bool keep_bg_aspect_;
 
         std::vector<std::uint8_t> screenshot_buffer_;
+        std::optional<float> render_scale_override_;
 
         void set_language_to_property(const language new_one);
         void set_language_current(const language lang);
