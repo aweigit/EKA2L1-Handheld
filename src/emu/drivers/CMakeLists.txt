@@ -130,6 +130,13 @@ elseif(HAIKU)
         src/graphics/backend/context_bgl.h
     )
 elseif(LINUX_SDL2)
+    # Keep the graphics libraries after the final drivers archive even when
+    # static dependencies form cycles (Ubuntu links with --as-needed).
+    if(MIYOO_FLIP)
+        target_link_libraries(drivers PRIVATE mali drm)
+    else()
+        target_link_libraries(drivers PRIVATE EGL GLESv2)
+    endif()
     target_compile_options(drivers PRIVATE -fPIC)
     if(TRIMUI_BRICK)
         target_sources(drivers PRIVATE

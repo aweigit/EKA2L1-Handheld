@@ -165,13 +165,13 @@ if (ENABLE_SCRIPTING)
     target_link_libraries(native-lib PRIVATE -Wl,--whole-archive $<TARGET_FILE:scripting> -Wl,--no-whole-archive)
 endif()
 # Lightweight SDL front end; emulator state lives only in short-lived workers/native.
-if(TRIMUI_BRICK OR MIYOO_FLIP)
+if(LINUX_SDL2)
     add_executable(game-launcher src/game_launcher.cpp)
     target_link_libraries(game-launcher PRIVATE SDL2 SDL2_ttf yaml-cpp z)
     target_include_directories(game-launcher PRIVATE ${PROJECT_SOURCE_DIR}/src/external)
     add_executable(launcher-backend src/game_launcher_backend.cpp)
     target_include_directories(launcher-backend PRIVATE include)
-    target_link_libraries(launcher-backend PRIVATE native-lib ${GLES2_LIB} SDL2
+    target_link_libraries(launcher-backend PRIVATE native-lib SDL2
         common cpu drivers glad lunasvg epoc epockern epocpkg epocservs sqlite3 yaml-cpp)
     set_target_properties(game-launcher launcher-backend PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/)
