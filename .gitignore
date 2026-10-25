@@ -27,3 +27,6 @@ cmake-build-*
 *.ilk
 *.exp
 *.docx
+
+src/emu/sdl2emu/tests/
+src/emu/sdl2emu/trimui-launcher/

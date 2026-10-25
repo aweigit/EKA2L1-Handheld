@@ -19,8 +19,8 @@ int v3Dev=1;
 std::string v3Dir;
 std::string ngageDir;
 
-int WINDOW_WIDTH = 1024;
-int WINDOW_HEIGHT = 768;
+int WINDOW_WIDTH = 640;
+int WINDOW_HEIGHT = 480;
 #define MENU_ITEMS 4
 #define MENU_ITEM_WIDTH 250
 #define MENU_ITEM_HEIGHT 50
@@ -174,10 +174,7 @@ bool initialize() {
     // Parse into temporary values: a failed parse may partially change its outputs.
     int width = WINDOW_WIDTH;
     int height = WINDOW_HEIGHT;
-    if (readResolutionAdvanced("size.cfg", width, height)) {
-        WINDOW_WIDTH = width;
-        WINDOW_HEIGHT = height;
-    }
+    readResolutionAdvanced("size.cfg", width, height);
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) < 0) {
         printf("SDL 初始化失败: %s\n", SDL_GetError());
@@ -202,8 +199,8 @@ bool initialize() {
     window = SDL_CreateWindow("SDL2 菜单程序",
                               SDL_WINDOWPOS_CENTERED,
                               SDL_WINDOWPOS_CENTERED,
-                              WINDOW_WIDTH,
-                              WINDOW_HEIGHT,
+                              width,
+                              height,
                               SDL_WINDOW_SHOWN);
     if (!window) {
         printf("窗口创建失败: %s\n", SDL_GetError());
@@ -215,6 +212,8 @@ bool initialize() {
         printf("渲染器创建失败: %s\n", SDL_GetError());
         return false;
     }
+
+    SDL_RenderSetLogicalSize(renderer, WINDOW_WIDTH, WINDOW_HEIGHT);
 
     font = TTF_OpenFont("MiSans-Normal.ttf", 24); // 确保字体文件存在或替换为系统可用字体
     if (!font) {
