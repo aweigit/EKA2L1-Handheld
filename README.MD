@@ -120,12 +120,15 @@ Emu/NOKIA/
 ├── app/            # 待安装的游戏文件 (SIS/SISX)
 ├── sis/            # 游戏启动文件 (.st，仅包含APP ID)
 ├── native          # 模拟器主程序
+├── game-launcher   # 游戏启动器
 ├── menu            # 模拟器设置程序
 ├── size.cfg        # 屏幕分辨率
 └── keymap.cfg      # 按键映射配置
 ```
 
-#### native 程序 (模拟器主程序)
+![fish](./img/1.png)
+
+### native 程序 (模拟器主程序)
 
 **路径:** `Emu/NOKIA/native`
 
@@ -169,7 +172,10 @@ Emu/NOKIA/
 ./native 5
 ```
 
-#### menu 程序 (塞班模拟器设置)
+### game-launcher 程序 (塞班游戏启动器)
+![game-launcher](./img/2.png)
+
+### menu 程序 (塞班模拟器设置)
 
 **路径:** `Emu/NOKIA/menu`
 
@@ -379,12 +385,13 @@ Emu/NOKIA/
 ├── app/            # Games to install (SIS/SISX)
 ├── sis/            # Game launch files (.st, APP ID only)
 ├── native          # Emulator main program
+├── game-launcher   # game launcher
 ├── menu            # Emulator settings program
 ├── size.cfg        # Screen resolution
 └── keymap.cfg      # Key mapping config
 ```
 
-#### native Program (Emulator Main)
+### native Program (Emulator Main)
 
 **Path:** `Emu/NOKIA/native`
 
@@ -428,7 +435,7 @@ Emu/NOKIA/
 ./native 5
 ```
 
-#### menu Program (Symbian Emulator Settings)
+### menu Program (Symbian Emulator Settings)
 
 **Path:** `Emu/NOKIA/menu`
 
