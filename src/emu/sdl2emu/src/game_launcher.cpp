@@ -3,6 +3,7 @@
 #include <yaml-cpp/yaml.h>
 #include "game_launcher_firmware.h"
 #include "game_launcher_render_scale.h"
+#include "game_launcher_keymap.h"
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
 #include <algorithm>
@@ -25,8 +26,8 @@ extern char **environ;
 namespace fs = std::filesystem;
 struct Device { int id; std::string name, code, legacy_name; };
 struct Game { std::string uid, name, icon, launch; bool removable; };
-enum class Page { Games, Devices, Files, Actions, Confirm };
-enum class Key { None, Up, Down, Left, Right, A, B, Install, Refresh };
+enum class Page { Games, Devices, Files, Actions, Confirm, Keymap };
+enum class Key { None, Up, Down, Left, Right, A, B, Install, Refresh, Save };
 
 class Launcher {
     SDL_Window *window = nullptr;
@@ -38,6 +39,12 @@ class Launcher {
     static constexpr int logical_width = 640, logical_height = 480, logical_font_pixels = 20;
     int saved_selection = 3, logical_font_height = 24, render_scale_index = 0;
     float output_scale = 1.0f;
+    game_launcher::Keymap edited_keymap = game_launcher::default_keymap();
+    game_launcher::Keymap original_keymap = edited_keymap;
+    bool use_global_keymap = true, original_global_keymap = true;
+    bool keymap_changed() const {
+        return edited_keymap != original_keymap || use_global_keymap != original_global_keymap;
+    }
     std::vector<Device> devices;
     std::vector<Game> games;
     std::vector<fs::path> files;
@@ -118,7 +125,7 @@ class Launcher {
         window = nullptr;
         TTF_Quit(); SDL_Quit(); held = Key::None;
     }
-    pid_t spawn(const std::vector<std::string> &args, const char *log, const char *render_scale = nullptr) {
+    pid_t spawn(const std::vector<std::string> &args, const char *log, const char *render_scale = nullptr, const std::string &keymap = {}) {
         // Build argv before fork: the parent may have SDL driver threads.
         std::vector<char *> argv;
         for (const auto &arg : args) argv.push_back(const_cast<char *>(arg.c_str()));
@@ -130,8 +137,11 @@ class Launcher {
         if (render_scale) {
             const std::string prefix = std::string(game_launcher::render_scale_environment) + "=";
             for (char **entry = environ; *entry; ++entry)
-                if (std::string(*entry).rfind(prefix, 0) != 0) environment.emplace_back(*entry);
+                if (std::string(*entry).rfind(prefix, 0) != 0
+                    && std::string(*entry).rfind(std::string(game_launcher::keymap_environment) + "=", 0) != 0)
+                    environment.emplace_back(*entry);
             environment.push_back(prefix + render_scale);
+            environment.push_back(std::string(game_launcher::keymap_environment) + "=" + keymap);
             for (auto &entry : environment) envp.push_back(entry.data());
             envp.push_back(nullptr);
         }
@@ -226,12 +236,39 @@ class Launcher {
             } catch (...) { message = error.what(); }
         }
     }
+    fs::path game_keymap_path() const {
+        // Use the product code, rather than the changeable numeric firmware index.
+        auto component = [](std::string value) {
+            for (auto &c : value) if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_') c = '_';
+            return value.empty() ? std::string("unknown") : value;
+        };
+        return root / "keymaps" / component(devices[device].code) / (component(games[chosen_game].uid) + ".cfg");
+    }
+    void open_keymap() {
+        message.clear();
+        edited_keymap = game_launcher::load_keymap(root / "keymap.cfg", game_launcher::default_keymap(), &message);
+        use_global_keymap = !fs::exists(game_keymap_path());
+        if (!use_global_keymap) edited_keymap = game_launcher::load_keymap(game_keymap_path(), edited_keymap, &message);
+        original_keymap = edited_keymap; original_global_keymap = use_global_keymap;
+        page = Page::Keymap; selection = first = 0;
+    }
+    void save_game_keymap() {
+        try {
+            if (use_global_keymap) fs::remove(game_keymap_path());
+            else game_launcher::save_keymap(game_keymap_path(), edited_keymap);
+            page = Page::Actions; selection = 2; first = 0;
+            message = use_global_keymap ? "已使用全局按键映射" : "此游戏的按键映射已保存";
+        } catch (const std::exception &error) {
+            message = "保存按键映射失败: " + std::string(error.what());
+        }
+    }
     void launch_game() {
         const auto game = games.at(chosen_game);
         saved_selection = chosen_game + 3;
+        const auto keymap = fs::exists(game_keymap_path()) ? game_keymap_path() : root / "keymap.cfg";
         std::cerr << "[launcher] Launch uid=" << game.uid << " action=" << selection
             << " firmware=" << devices[device].id << " render-scale="
-            << game_launcher::render_scale_labels[render_scale_index] << '\n';
+            << game_launcher::render_scale_labels[render_scale_index] << " keymap=" << keymap.string() << '\n';
         held = Key::None;
         // SDL teardown can expose an older swapchain image on the handheld.
         // Paint every buffer black before releasing the window to native's EGL surface.
@@ -243,7 +280,7 @@ class Launcher {
         // Fully release display ownership and input handles before EGL creates its surface.
         close_ui();
         child = spawn({(root / "native").string(), "4", game.launch, "0", std::to_string(devices[device].id)},
-            "cache/launcher/game.log", game_launcher::render_scale_labels[render_scale_index]);
+            "cache/launcher/game.log", game_launcher::render_scale_labels[render_scale_index], keymap.string());
         game_child = child > 0;
         if (!game_child) {
             if (!open_ui()) { running = false; return; }
@@ -268,7 +305,8 @@ class Launcher {
         case Page::Games: return 3 + games.size();
         case Page::Devices: return devices.size() + 1;
         case Page::Files: return files.size();
-        case Page::Actions: return 4;
+        case Page::Actions: return 5;
+        case Page::Keymap: return game_launcher::pad_names.size() + 3;
         case Page::Confirm: return 2;
         }
         return 0;
@@ -287,12 +325,22 @@ class Launcher {
         dirty = true;
         if (child > 0) return; // Installation/uninstallation must finish before exit or another request.
         // A direction held on the previous page must not wrap the new page's selection.
-        if (key == Key::A || key == Key::B) held = Key::None;
+        if (key == Key::A || key == Key::B || key == Key::Save) held = Key::None;
         if (key == Key::B) {
             if (page == Page::Games) { running = false; return; }
-            if (page == Page::Confirm) { page = install_confirm ? Page::Files : Page::Actions; selection = 0; }
+            if (page == Page::Keymap) { page = Page::Actions; selection = 2; }
+            else if (page == Page::Confirm) { page = install_confirm ? Page::Files : Page::Actions; selection = 0; }
             else { page = Page::Games; selection = std::min(saved_selection, count() - 1); }
             first = 0; message.clear(); return;
+        }
+        if (page == Page::Keymap) {
+            if (key == Key::Save) { save_game_keymap(); return; }
+            if (selection < static_cast<int>(game_launcher::pad_names.size())
+                && (key == Key::Left || key == Key::Right)) {
+                const int n = game_launcher::phone_keys.size();
+                edited_keymap[selection] = (edited_keymap[selection] + (key == Key::Left ? n - 1 : 1)) % n;
+                use_global_keymap = false; message.clear(); return;
+            }
         }
         if (key == Key::Up || key == Key::Down) {
             const int n = count();
@@ -325,10 +373,21 @@ class Launcher {
             selected_file = files[selection].string(); selection = 1; first = 0;
         } else if (page == Page::Actions) {
             if (selection == 0) launch_game();
-            else if (selection == 2) {
+            else if (selection == 2) open_keymap();
+            else if (selection == 3) {
                 if (!games[chosen_game].removable) { message = "此游戏没有唯一可卸载安装包（可能为固件自带或手动复制）"; return; }
                 install_confirm = false; page = Page::Confirm; selection = 1; first = 0;
             } else { page = Page::Games; selection = saved_selection; first = 0; }
+        } else if (page == Page::Keymap) {
+            const int bindings = game_launcher::pad_names.size();
+            if (selection < bindings) return;
+            if (selection == bindings) {
+                edited_keymap = game_launcher::default_keymap(); use_global_keymap = false;
+                message = "已恢复默认，请选择保存";
+            } else if (selection == bindings + 1) {
+                edited_keymap = game_launcher::load_keymap(root / "keymap.cfg", game_launcher::default_keymap(), &message);
+                use_global_keymap = true; message = "已选择全局映射，请选择保存";
+            } else save_game_keymap();
         } else if (page == Page::Confirm) {
             if (selection == 1) { page = install_confirm ? Page::Files : Page::Actions; selection = first = 0; }
             else request(install_confirm ? "install" : "uninstall", install_confirm ? selected_file : games[chosen_game].uid);
@@ -363,7 +422,7 @@ class Launcher {
         icons[path] = texture; return texture;
     }
     void draw() {
-        const SDL_Color white{235, 239, 246, 255}, gray{156, 173, 195, 255}, blue{110, 193, 255, 255};
+        const SDL_Color white{235, 239, 246, 255}, gray{156, 173, 195, 255}, blue{110, 193, 255, 255}, yellow{255, 212, 80, 255};
         SDL_SetRenderDrawColor(renderer, 18, 25, 37, 255); SDL_RenderClear(renderer);
         const int margin = std::max(8, std::min(logical_width, logical_height) / 64);
         const int gap = std::max(4, margin / 2), font_height = logical_font_height;
@@ -384,6 +443,7 @@ class Launcher {
         case Page::Devices: title = "选择固件"; break;
         case Page::Files: title = "安装目录: " + app_dir.string(); break;
         case Page::Actions: title = games[chosen_game].name; break;
+        case Page::Keymap: title = "按键设置 · " + games[chosen_game].name + (use_global_keymap ? "（全局）" : "（游戏专用）"); break;
         case Page::Confirm: title = install_confirm ? "确认安装: " + fs::path(selected_file).filename().string() : "确认卸载: " + games[chosen_game].name; break;
         }
         text(title, margin, title_y, logical_width - 2 * margin, white);
@@ -415,17 +475,28 @@ class Launcher {
             else if (page == Page::Actions) {
                 if (i == 0) label = "启动游戏";
                 else if (i == 1) label = "渲染比例: " + std::string(game_launcher::render_scale_labels[render_scale_index]) + "  (A / ←→ 切换)";
-                else if (i == 2) label = games[chosen_game].removable ? "卸载游戏" : "卸载游戏（无可移除安装包）";
+                else if (i == 2) label = "按键设置  >";
+                else if (i == 3) label = games[chosen_game].removable ? "卸载游戏" : "卸载游戏（无可移除安装包）";
                 else label = "返回游戏库";
             }
+            else if (page == Page::Keymap) {
+                const int bindings = game_launcher::pad_names.size();
+                if (i < bindings) label = std::string(game_launcher::pad_names[i]) + "  =  " + game_launcher::phone_keys[edited_keymap[i]].name;
+                else label = i == bindings ? "恢复默认映射" : i == bindings + 1 ? "使用全局映射" : "保存并返回";
+            }
             else label = i == 0 ? (install_confirm ? "确认安装" : "确认卸载") : "取消";
-            text(label, x, y + (row_height - logical_font_height) / 2, logical_width - x - margin, white);
+            const bool pending_save = page == Page::Keymap && i == count() - 1 && keymap_changed();
+            text(label, x, y + (row_height - logical_font_height) / 2, logical_width - x - margin, pending_save ? yellow : white);
         }
         if (!message.empty()) text(message, margin, status_y, logical_width - margin * 2, blue);
         const char *hint = page == Page::Actions ? (selection == 1
             ? "↑↓选择  A/←→调整渲染比例  B返回" : "↑↓选择  A确认  B返回")
             : "↑↓选择  A确认  B返回  ←→固件  X安装  Y刷新";
-        text(hint, margin, footer_y, logical_width - margin * 2, gray);
+        if (page == Page::Keymap) {
+            const int save_x = logical_width - margin - 220;
+            text("↑↓选择  ←→改键  B取消", margin, footer_y, save_x - margin - gap, gray);
+            text("Start 保存并返回", save_x, footer_y, 220, keymap_changed() ? yellow : gray);
+        } else text(hint, margin, footer_y, logical_width - margin * 2, gray);
         SDL_RenderPresent(renderer); dirty = false;
     }
     Key translate(const SDL_Event &e) {
@@ -435,6 +506,7 @@ class Launcher {
             case SDLK_UP: return Key::Up; case SDLK_DOWN: return Key::Down;
             case SDLK_LEFT: return Key::Left; case SDLK_RIGHT: return Key::Right;
             case SDLK_RETURN: return Key::A; case SDLK_ESCAPE: return Key::B;
+            case SDLK_F5: return Key::Save;
             default: return Key::None;
             }
         }
@@ -444,6 +516,7 @@ class Launcher {
             case 13: return Key::Up; case 14: return Key::Down;
             case 15: case 4: return Key::Left; case 16: case 5: return Key::Right;
             case 3: return Key::Install; case 2: return Key::Refresh;
+            case 7: return Key::Save;
             }
         }
         return Key::None;

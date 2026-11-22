@@ -67,252 +67,26 @@ extern bool readResolutionAdvanced(const std::string& filename, int& width, int&
 #define SDL_AXIS_TRIGGERLEFT 100
 #define SDL_AXIS_TRIGGERRIGHT 101
 
-//为sdl键值起个别名
-int KEY_left=SDLK_q;
-int KEY_right=SDLK_w;
-int KEY_ok=SDLK_RETURN;
-int KEY_star=SDLK_e;
-int KEY_pound=SDLK_r;
-int KEY_1=SDLK_1;
-int KEY_3=SDLK_3;
-int KEY_7=SDLK_7;
-int KEY_9=SDLK_9;
-int KEY_0=SDLK_0;
-
-//默认映射
-/*
-{
-	"左键":"X",
-    "右键":"B",
-    "OK":"A",
-	"*":"SELECT",
-	"#":"START",
-	"0":"Y",
-	"1":"L",
-	"3":"R",
-	"7":"L2",
-	"9":"R2"
-}
-
-*/
-
-//这个地方会根据配置变化
-int BUTTON_Y=KEY_left;
-int BUTTON_A=KEY_right;
-int BUTTON_X=KEY_ok;
-int BUTTON_BACK=KEY_star;
-int BUTTON_START=KEY_pound;
-int BUTTON_LEFTSHOULDER=KEY_1;
-int BUTTON_RIGHTSHOULDER=KEY_3;
-int TRIGGERLEFT=KEY_7;
-int TRIGGERRIGHT=KEY_9;
-int BUTTON_B=KEY_0;
-
-
-static void wout(const char *filename, const char *text, int r=-2)
-{
-  FILE *file = fopen(filename, "a");
-    if (!file) {
-        perror("文件打开失败");
-        return;
-    }
- 
-    // 2. 写入字符串
-    // 方法1：使用fprintf（支持格式化）
-    if (fprintf(file, "%s %x\n", text, r) < 0) {
-        perror("写入失败");
-        fclose(file);
-        return;
-    }
- 
-    // 方法2：使用fputs（更简单）
-    // if (fputs(text, file) == EOF) {
-    //     perror("写入失败");
-    // }
- 
-    // 3. 关闭文件
-    if (fclose(file) != 0) {
-        perror("文件关闭失败");
-        return;
-    }
-}
-
-
-void setEmuKey(const char * name, int key)//再加个参数为模拟器需要的键值，如左键key_left
-{
-	if(strcmp(name,"X")==0)
-	{
-		BUTTON_X=key;
-	}
-	else if(strcmp(name,"B")==0)
-	{
-		BUTTON_B=key;
-	}
-	else if(strcmp(name,"A")==0)
-	{
-		BUTTON_A=key;
-	}
-	else if(strcmp(name,"SELECT")==0)
-	{
-		BUTTON_BACK=key;
-	}
-	else if(strcmp(name,"START")==0)
-	{
-		BUTTON_START=key;
-	}
-	else if(strcmp(name,"Y")==0)
-	{
-		BUTTON_Y=key;
-	}
-	else if(strcmp(name,"L")==0)
-	{
-		BUTTON_LEFTSHOULDER=key;
-	}
-	else if(strcmp(name,"R")==0)
-	{
-		BUTTON_RIGHTSHOULDER=key;
-	}
-	else if(strcmp(name,"L2")==0)
-	{
-		TRIGGERLEFT=key;
-	}
-	else if(strcmp(name,"R2")==0)
-	{
-		TRIGGERRIGHT=key;
-	}
-	
-}
-
-void defaultKeymap()
-{
-    //默认映射
-    BUTTON_Y=KEY_left;
-    BUTTON_A=KEY_right;
-    BUTTON_X=KEY_ok;
-    BUTTON_BACK=KEY_star;
-    BUTTON_START=KEY_pound;
-    BUTTON_LEFTSHOULDER=KEY_1;
-    BUTTON_RIGHTSHOULDER=KEY_3;
-    TRIGGERLEFT=KEY_7;
-    TRIGGERRIGHT=KEY_9;
-    BUTTON_B=KEY_0;
-}
-
+// Shared physical-button mapping used by the launcher and all native frontends.
+#include "game_launcher_keymap.h"
+static game_launcher::RotationChord rotation_chord;
+static game_launcher::Keymap input_keymap = game_launcher::default_keymap();
 int loadConfig() {
-    // 打开文件
-    FILE *file = fopen("keymap.cfg", "r");
-    if (file == NULL) {
-		std::cout  << "打开keymap.cfg失败" << std::endl;
-        return -1;
-    }
- 
-    // 确定文件长度
-    fseek(file, 0, SEEK_END);
-    long length = ftell(file);
-    fseek(file, 0, SEEK_SET);
- 
-    // 读取文件内容到字符串
-    char *data = (char*)malloc(length + 1);
-    fread(data, 1, length, file);
-    data[length] = '\0';
-    fclose(file);
- 
-    // 解析JSON字符串
-    cJSON *json = cJSON_Parse(data);
-    if (json == NULL) {
-        const char *error_ptr = cJSON_GetErrorPtr();
-        if (error_ptr != NULL) {
-            std::cout  << "解析json错误:" << error_ptr << std::endl;
-        }
-        cJSON_Delete(json);
-        free(data);
-        return -1;
-    }
-	
-	try{
-		// 使用cJSON对象
-		cJSON *name = cJSON_GetObjectItem(json, "左键");
-		setEmuKey(name->valuestring, KEY_left);
-		
-		name = cJSON_GetObjectItem(json, "右键");
-		setEmuKey(name->valuestring, KEY_right);
-		
-		name = cJSON_GetObjectItem(json, "OK");
-		setEmuKey(name->valuestring, KEY_ok);
-		
-		name = cJSON_GetObjectItem(json, "*");
-		setEmuKey(name->valuestring, KEY_star);
-		
-		name = cJSON_GetObjectItem(json, "#");
-		setEmuKey(name->valuestring, KEY_pound);
-		
-		name = cJSON_GetObjectItem(json, "0");
-		setEmuKey(name->valuestring, KEY_0);
-		
-		name = cJSON_GetObjectItem(json, "1");
-		setEmuKey(name->valuestring, KEY_1);
-		
-		name = cJSON_GetObjectItem(json, "3");
-		setEmuKey(name->valuestring, KEY_3);
-		
-		name = cJSON_GetObjectItem(json, "7");
-		setEmuKey(name->valuestring, KEY_7);
-		
-		name = cJSON_GetObjectItem(json, "9");
-		setEmuKey(name->valuestring, KEY_9);
-	}
-	catch(std::exception& e)
-	{
-		
-		defaultKeymap();
-		
-		std::cout << "解析json出错:"<<e.what() << std::endl;
-		return -1;
-	}
- 
- 
-    // 清理工作
-    cJSON_Delete(json);
-    free(data);
- 
+    std::string warning;
+    input_keymap = game_launcher::load_keymap("keymap.cfg", game_launcher::default_keymap(), &warning);
+    const char *override_path = std::getenv(game_launcher::keymap_environment);
+    if (override_path && *override_path)
+        input_keymap = game_launcher::load_keymap(override_path, input_keymap, &warning);
+    std::cout << "[input] Keymap: " << (override_path && *override_path ? override_path : "keymap.cfg")
+              << '\n' << game_launcher::keymap_text(input_keymap) << std::flush;
+    if (!warning.empty()) std::cerr << "[input] " << warning << '\n';
     return 0;
 }
-
-
-int joy2emu(int joy)
-{
-	switch(joy)
-	{
-		case SDL_CONTROLLER_BUTTON_Y:
-			return BUTTON_X;
-		case SDL_CONTROLLER_BUTTON_A:
-			return BUTTON_B;
-		case SDL_CONTROLLER_BUTTON_X:
-			return BUTTON_Y;
-		case SDL_CONTROLLER_BUTTON_BACK:
-			return BUTTON_BACK;
-		case SDL_CONTROLLER_BUTTON_START:
-			return BUTTON_START;
-		case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
-			return BUTTON_LEFTSHOULDER;
-		case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-			return BUTTON_RIGHTSHOULDER;
-		case SDL_AXIS_TRIGGERLEFT://注意这是自定义的摇杆的轴值，确认是否跟Button值重复
-			return TRIGGERLEFT;
-		case SDL_AXIS_TRIGGERRIGHT:
-			return TRIGGERRIGHT;
-		case SDL_CONTROLLER_BUTTON_B:
-			return BUTTON_A;
-	}
-	
-	return 0;
-}
+int joy2emu(int button) { return game_launcher::controller_key(input_keymap, button); }
 
 short joymouseX = 0;
 short joymouseY = 0;
 bool use_mouse = 0;
-bool use_numpad = 0;
-bool switch_ok = 0;
 // mouse cursor image
 unsigned char joymouseImage[374] =
 {
@@ -471,18 +245,6 @@ void updateMouse(int direct)
 
 int key2key(int k)
 {
-	if(switch_ok || use_numpad)
-	{
-		switch (k)
-		{
-			case SDLK_RETURN:
-				return '5';
-			default:
-				break;
-		}
-	}
-
-
     switch (k)
     {
 			case SDLK_o://右摇杆(R3)专用
@@ -550,7 +312,7 @@ int key2key(int k)
 
 void sendKey(int key, bool pressed)
 {
-	//wout("wlog.txt", "key:", key2key(key));
+    if (key == SDLK_UNKNOWN) return;
 	emu_Emulator_pressKey(key2key(key), pressed ? 0 : 1);
 }
 
@@ -591,31 +353,14 @@ void sendKey_Numpad(int key , bool pressed)
 	sendKey(newkey, pressed);
 }
 
-int dpad2sdlk(int key)
-{
-	int newkey=0;
-	switch (key)
-	{
-		case SDL_CONTROLLER_BUTTON_DPAD_UP:
-		case SDLK_UP:
-			newkey = SDLK_UP;
-			break;
-		case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-		case SDLK_DOWN:
-			newkey = SDLK_DOWN;
-			break;
-		case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
-		case SDLK_LEFT:
-			newkey = SDLK_LEFT;
-			break;
-		case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-		case SDLK_RIGHT:
-			newkey = SDLK_RIGHT;
-			break;
-		default:
-			return 0;
-	}
-	return newkey;
+int dpad2sdlk(int key) {
+    switch (key) {
+    case SDLK_UP: return game_launcher::mapped_key(input_keymap, game_launcher::PadKey::Up);
+    case SDLK_DOWN: return game_launcher::mapped_key(input_keymap, game_launcher::PadKey::Down);
+    case SDLK_LEFT: return game_launcher::mapped_key(input_keymap, game_launcher::PadKey::Left);
+    case SDLK_RIGHT: return game_launcher::mapped_key(input_keymap, game_launcher::PadKey::Right);
+    default: return joy2emu(key);
+    }
 }
 
 void sendKey_Direct(int key , bool pressed)
@@ -883,7 +628,8 @@ int main(int argc, char *argv[]){
     }
 	
 	loadConfig();
-    int mod=0;
+    int mod = 0;
+
 	SDL_Event e;
 	//SDL_EnableKeyRepeat(200, 20);
 	while (capturing)
@@ -912,6 +658,7 @@ int main(int argc, char *argv[]){
 
                 case SDL_CONTROLLERDEVICEREMOVED:
                     std::cout << "手柄被拔出\n";
+                    rotation_chord.remove(e.cdevice.which);
                     RemoveController(e.cdevice.which);
                     break;
 				
@@ -1074,109 +821,22 @@ int main(int argc, char *argv[]){
 
                 case SDL_CONTROLLERBUTTONDOWN:
                 case SDL_CONTROLLERBUTTONUP: {
-					const char* button_name = "";
-                    SDL_GameControllerButton button = static_cast<SDL_GameControllerButton>(e.cbutton.button);
-                    const char* state = (e.cbutton.state == SDL_PRESSED) ? " 按下 " : " 释放 ";
-                    
-					int key=0;
-					switch (e.cbutton.button) {
-						case SDL_CONTROLLER_BUTTON_A:
-							button_name="SDL_CONTROLLER_BUTTON_A";
-							break;
-						case SDL_CONTROLLER_BUTTON_B:
-							button_name="SDL_CONTROLLER_BUTTON_B";
-							break;
-						case SDL_CONTROLLER_BUTTON_X:
-							button_name="SDL_CONTROLLER_BUTTON_X";
-							break;
-						case SDL_CONTROLLER_BUTTON_Y://在鼠标模式下模拟鼠标点击
-							button_name="SDL_CONTROLLER_BUTTON_Y";
-							if(use_mouse){
-								sendKey_Mouse(e.cbutton.state == SDL_PRESSED);
-								e.cbutton.button=0;
-							}
-							break;
-						case SDL_CONTROLLER_BUTTON_BACK://select
-							button_name="SDL_CONTROLLER_BUTTON_BACK";
-							break;
-						case SDL_CONTROLLER_BUTTON_START://start
-							button_name="SDL_CONTROLLER_BUTTON_START";
-							break;
-						case SDL_CONTROLLER_BUTTON_LEFTSHOULDER://L1
-							button_name="SDL_CONTROLLER_BUTTON_LEFTSHOULDER";
-							break;
-						case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER://R1
-							button_name="SDL_CONTROLLER_BUTTON_RIGHTSHOULDER";
-							break;
-						case SDL_CONTROLLER_BUTTON_LEFTSTICK://左摇杆按下把方向键切换为2,4,6,8
-							button_name="SDL_CONTROLLER_BUTTON_LEFTSTICK";
-							use_numpad=((e.cbutton.state == SDL_PRESSED) ? (1-use_numpad) : use_numpad) ;
-							break;
-						case SDL_CONTROLLER_BUTTON_RIGHTSTICK://右摇杆作为ok键(SDLK_o),会根据输入模式变化
-							button_name="SDL_CONTROLLER_BUTTON_RIGHTSTICK";
-							sendKey(SDLK_o, e.cbutton.state == SDL_PRESSED);
-							break;
-						case SDL_CONTROLLER_BUTTON_DPAD_UP:
-						case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-						case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
-						case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-							if(use_numpad)
-							{
-								sendKey_Numpad(e.cbutton.button, e.cbutton.state == SDL_PRESSED);
-							}
-							else{
-								sendKey_Direct(e.cbutton.button, e.cbutton.state == SDL_PRESSED);
-							}
-							break;
-						case SDL_CONTROLLER_BUTTON_GUIDE: //menu键退出
-							button_name="SDL_CONTROLLER_BUTTON_GUIDE";
-							capturing = false;
-							sendKey(-1, e.cbutton.state == SDL_PRESSED);
-							break;
-						default://未识别的键也退出
-							button_name = "Unknown button_name";
-							capturing = false;
-							sendKey(-1, e.cbutton.state == SDL_PRESSED);
-							break;	
-						
-					}
-					//std::cout << "按钮 [" << static_cast<int>(button) << "] " << button_name << state << "\n";
-					//按住select键
-					if(e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK && e.cbutton.state == SDL_PRESSED){mod=1;}
-					else if(e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK && e.cbutton.state == SDL_RELEASED){mod=0;}
-
-					key = joy2emu(e.cbutton.button);
-
-					if(mod)
-					{
-						switch (e.cbutton.button) {
-							case SDL_CONTROLLER_BUTTON_X://切换鼠标模式
-								mod=0;
-								//use_mouse=1-use_mouse;//切换鼠标
-								key=0;
-								break;
-							case SDL_CONTROLLER_BUTTON_A://旋转
-								mod=0;
-								rotate=(1+rotate)%4;//连续旋转
-								emu_Emulator_rotate(90*rotate);
-								key=0;
-								break;
-							case SDL_CONTROLLER_BUTTON_START://把ok键变成5
-								mod=0;
-								switch_ok=((e.cbutton.state == SDL_PRESSED) ? (1-switch_ok) : switch_ok) ;
-								key=0;
-								break;
-						}
-					}
-
-					if(key && !use_mouse)
-					{
-						sendKey(key, e.cbutton.state == SDL_PRESSED);
-					}
-
-					break;
+                    const bool pressed = e.cbutton.state == SDL_PRESSED;
+                    if (e.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
+                        if (pressed) { capturing = false; sendKey(-1, true); }
+                    } else {
+                        const auto chord = rotation_chord.handle(e.cbutton.which, e.cbutton.button, pressed);
+                        if (chord == game_launcher::ChordAction::Rotate) {
+                            rotate = (rotate + 1) % 4;
+                            emu_Emulator_rotate(90 * rotate);
+                        }
+                        if (chord != game_launcher::ChordAction::Mapped) break;
+                        const int key = joy2emu(e.cbutton.button);
+                        if (key) sendKey(key, pressed);
+                    }
+                    break;
                 }
-				
+
 				case SDL_JOYAXISMOTION:
 				case SDL_JOYHATMOTION:
 				case SDL_JOYBUTTONDOWN:

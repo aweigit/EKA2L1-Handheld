@@ -214,36 +214,54 @@ render-scale: 0.5
 
 #### 默认映射
 
-| 掌机按键 | 映射功能 |
+| 掌机按键 | 模拟器按键 |
 |---------|----------|
-| Y | 左键 |
-| A | 右键 |
-| X | OK 键 (确认) |
-| B | 数字 0 |
-| Select | * 键 |
-| Start | # 键 |
-| L1/R1 | 数字 1/3 |
-| L2/R2 | 数字 7/9 |
+| A | 右软键 |
+| B | 数字 5 |
+| X | 确认键 |
+| Y | 左软键 |
+| L | * 键 |
+| R | # 键 |
+| L2 | 数字 3 |
+| R2 | 数字 7 |
+| L3 | 数字 9 |
+| R3 | 数字 2 |
+| Start | 数字 0 |
+| Select | 数字 1 |
+| 方向键 | 对应的模拟器方向键 |
 | Menu | 强制退出游戏 |
 
 #### 组合键
 
 | 组合 | 功能 |
 |------|------|
-| Select + Start | 切换 OK 键为数字 5 |
-| Select + B | 旋转画面 |
+| Select + B | 每按一次旋转画面 90° |
 
-#### 平台特殊映射
+`Select + Start` 不再切换输入模式，两个按键按各自的映射发送给游戏。L3 也不再切换方向键的数字输入模式。
 
-**Miyoo Flip:**
-- 左摇杆可作为方向键 (映射为 2/4/6/8)
-- 左摇杆点击把方向键切换为2,4,6,8
-- 右摇杆点击作为 OK 键
+Miyoo Flip 左摇杆的方向使用与方向键相同的映射；L3、R3 分别为左右摇杆按下，默认对应数字 9、2。各按键是否可用取决于掌机实际提供的按键。
 
-**Trimui Brick:**
-- L3、R3默认映射为 4/6 (因无摇杆)
+#### 自定义映射
 
-按键映射可通过 `keymap.cfg` 文件自定义。
+全局配置为程序目录下的 [keymap.cfg](keymap.cfg)，每行采用“掌机按键=模拟器按键”的格式。左侧按键名称固定，右侧可修改，例如：
+
+```ini
+B=4
+Up=2
+Down=8
+Left=4
+Right=6
+```
+
+也可在启动器中选择游戏 → “按键设置”：
+
+- 上下选择掌机按键，左右循环切换对应的模拟器按键，无需按 A 进入其他页面。
+- 循环顺序：`0–9 → * → # → 左软键 → 右软键 → 确认键 → 上 → 下 → 左 → 右 → 未映射`。
+- 按 Start（键盘 F5）保存并返回；有未保存修改时，“保存并返回”提示显示黄色。按 B 取消未保存的修改并返回。
+- 游戏专用配置保存在 `keymaps/<固件产品代码>/<游戏UID>.cfg`；未单独配置的游戏使用全局映射。
+- “恢复默认映射”载入上表的默认值；“使用全局映射”在保存后移除此游戏的专用配置。
+
+自定义映射只影响游戏内按键，启动器仍使用 A 确认、B 返回。旧版反向 JSON 格式仍可读取，新版保存使用上述格式；启用此功能时需同时更新 `game-launcher` 和 `native`。
 
 ### 添加新固件
 
@@ -476,34 +494,52 @@ render-scale: 0.5
 
 | Handheld Button | Mapped Function |
 |----------------|-----------------|
-| Y | Left Softkey |
 | A | Right Softkey |
-| X | OK Key (Confirm) |
-| B | Number 0 |
-| Select | * Key |
-| Start | # Key |
-| L1/R1 | Number 1/3 |
-| L2/R2 | Number 7/9 |
+| B | Number 5 |
+| X | Confirm Key |
+| Y | Left Softkey |
+| L | * Key |
+| R | # Key |
+| L2 | Number 3 |
+| R2 | Number 7 |
+| L3 | Number 9 |
+| R3 | Number 2 |
+| Start | Number 0 |
+| Select | Number 1 |
+| D-pad | Corresponding Emulator Direction |
 | Menu | Force Exit Game |
 
 #### Combo Keys
 
 | Combo | Function |
 |-------|----------|
-| Select + Start | Toggle OK key to number 5 |
-| Select + B | Rotate Screen |
+| Select + B | Rotate Screen by 90° per Press |
 
-#### Platform-Specific Mapping
+`Select + Start` no longer switches input modes; both buttons send their configured keys to the game. L3 no longer switches the D-pad to numeric input.
 
-**Miyoo Flip:**
-- Left joystick works as D-pad (mapped to 2/4/6/8)
-- Left joystick press toggles D-pad to 2,4,6,8
-- Right joystick press acts as OK key
+On Miyoo Flip, the left stick uses the same directional mappings as the D-pad. L3 and R3 are the left and right stick clicks, mapped to numbers 9 and 2 by default. Available buttons depend on the handheld hardware.
 
-**Trimui Brick:**
-- L3, R3 default mapped to 4/6 (no joystick available)
+#### Custom Mapping
 
-Key mappings can be customized via the `keymap.cfg` file.
+The global configuration is [keymap.cfg](keymap.cfg) in the program directory. Each line uses `HandheldButton=EmulatorKey`: the left-hand button names are fixed, while the right-hand values can be changed. Values use the Chinese key names shown in the configuration file; numbers are written directly. For example:
+
+```ini
+B=4
+Up=2
+Down=8
+Left=4
+Right=6
+```
+
+Alternatively, select a game in the launcher and open “按键设置” (Key Settings):
+
+- Use Up/Down to select a handheld button and Left/Right to cycle its emulator key directly, without opening another page with A.
+- Cycle order: `0–9 → * → # → Left Softkey → Right Softkey → Confirm → Up → Down → Left → Right → Unmapped`.
+- Press Start (F5 on a keyboard) to save and return. The save hint turns yellow when there are unsaved changes. Press B to discard unsaved changes and return.
+- Game-specific mappings are stored in `keymaps/<firmware-product-code>/<game-UID>.cfg`. Games without a dedicated configuration use the global mapping.
+- “恢复默认映射” (Restore Defaults) loads the defaults above. “使用全局映射” (Use Global Mapping) removes the game's dedicated configuration when saved.
+
+Custom mappings affect game input only; the launcher continues to use A to confirm and B to go back. The previous reversed JSON format remains readable; new configurations use the format above. Update both `game-launcher` and `native` to enable this feature.
 
 ### Adding New Firmware
 
