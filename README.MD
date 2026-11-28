@@ -222,12 +222,12 @@ render-scale: 0.5
 | Y | 左软键 |
 | L | * 键 |
 | R | # 键 |
-| L2 | 数字 3 |
-| R2 | 数字 7 |
-| L3 | 数字 9 |
-| R3 | 数字 2 |
-| Start | 数字 0 |
-| Select | 数字 1 |
+| L2 | 数字 1 |
+| R2 | 数字 3 |
+| L3 | 数字 7 |
+| R3 | 数字 9 |
+| Start | 数字 2 |
+| Select | 数字 0 |
 | 方向键 | 对应的模拟器方向键 |
 | Menu | 强制退出游戏 |
 
@@ -239,7 +239,7 @@ render-scale: 0.5
 
 `Select + Start` 不再切换输入模式，两个按键按各自的映射发送给游戏。L3 也不再切换方向键的数字输入模式。
 
-Miyoo Flip 左摇杆的方向使用与方向键相同的映射；L3、R3 分别为左右摇杆按下，默认对应数字 9、2。各按键是否可用取决于掌机实际提供的按键。
+Miyoo Flip 左摇杆的方向使用与方向键相同的映射；L3、R3 分别为左右摇杆按下，默认对应数字 7、9。各按键是否可用取决于掌机实际提供的按键。
 
 #### 自定义映射
 
@@ -500,12 +500,12 @@ render-scale: 0.5
 | Y | Left Softkey |
 | L | * Key |
 | R | # Key |
-| L2 | Number 3 |
-| R2 | Number 7 |
-| L3 | Number 9 |
-| R3 | Number 2 |
-| Start | Number 0 |
-| Select | Number 1 |
+| L2 | Number 1 |
+| R2 | Number 3 |
+| L3 | Number 7 |
+| R3 | Number 9 |
+| Start | Number 2 |
+| Select | Number 0 |
 | D-pad | Corresponding Emulator Direction |
 | Menu | Force Exit Game |
 
@@ -517,7 +517,7 @@ render-scale: 0.5
 
 `Select + Start` no longer switches input modes; both buttons send their configured keys to the game. L3 no longer switches the D-pad to numeric input.
 
-On Miyoo Flip, the left stick uses the same directional mappings as the D-pad. L3 and R3 are the left and right stick clicks, mapped to numbers 9 and 2 by default. Available buttons depend on the handheld hardware.
+On Miyoo Flip, the left stick uses the same directional mappings as the D-pad. L3 and R3 are the left and right stick clicks, mapped to numbers 7 and 9 by default. Available buttons depend on the handheld hardware.
 
 #### Custom Mapping
 

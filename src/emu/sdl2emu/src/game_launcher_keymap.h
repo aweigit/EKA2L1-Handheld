@@ -50,8 +50,8 @@ inline int phone_index(std::string name) {
 }
 inline Keymap default_keymap() {
     const std::array<const char *, pad_names.size()> bindings{{
-        "右软键", "5", "确认键", "左软键", "*键", "#键", "3", "7",
-        "9", "2", "0", "1", "上", "下", "左", "右"
+        "右软键", "5", "确认键", "左软键", "*键", "#键", "1", "3",
+        "7", "9", "2", "0", "上", "下", "左", "右"
     }};
     Keymap map{};
     for (std::size_t i = 0; i < bindings.size(); ++i) map[i] = phone_index(bindings[i]);
